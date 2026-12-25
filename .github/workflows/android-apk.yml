@@ -1,0 +1,71 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract Godot project from repository ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f project.godot ]]; then
+            ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*GitHub*APK*.zip' -print -quit)"
+            if [[ -z "$ZIP_FILE" ]]; then
+              ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
+            fi
+            if [[ -z "$ZIP_FILE" ]]; then
+              echo "::error::No Godot project or project ZIP found in repository root."
+              exit 1
+            fi
+            mkdir -p /tmp/deep-sea-project
+            unzip -q "$ZIP_FILE" -d /tmp/deep-sea-project
+            PROJECT_FILE="$(find /tmp/deep-sea-project -type f -name project.godot -print -quit)"
+            if [[ -z "$PROJECT_FILE" ]]; then
+              echo "::error::The ZIP archive does not contain project.godot."
+              exit 1
+            fi
+            PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+            rsync -a --exclude='.github/' "$PROJECT_DIR"/ "$GITHUB_WORKSPACE"/
+          fi
+
+          test -f project.godot
+          test -f export_presets.cfg
+          grep -q 'name="Android"' export_presets.cfg
+
+      - name: Export Android APK with Godot 4.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/project" \
+            -w /project \
+            barichello/godot-ci:4.3 \
+            bash -lc '
+              set -e
+              godot --version
+              godot --headless --editor --path /project --quit
+              godot --headless --path /project --export-debug "Android" /project/build/DeepSeaRescue-4.0-debug.apk
+              test -s /project/build/DeepSeaRescue-4.0-debug.apk
+              ls -lh /project/build/DeepSeaRescue-4.0-debug.apk
+            '
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepSeaRescue-4.0-Android-APK
+          path: build/DeepSeaRescue-4.0-debug.apk
+          if-no-files-found: error
+          retention-days: 14
